@@ -177,9 +177,9 @@ impl Tag {
     #[must_use]
     pub fn iso7816_compliant(&self) -> bool {
         let first_byte_ok = if self.len == 1 {
-            (self.raw[2] & Self::VALUE_MASK) != Self::VALUE_MASK
+            (self.raw[0] & Self::VALUE_MASK) != Self::VALUE_MASK
         } else {
-            (self.raw[2] & Self::VALUE_MASK) == Self::VALUE_MASK
+            (self.raw[0] & Self::VALUE_MASK) == Self::VALUE_MASK
         };
 
         let other_bytes_ok = match self.len {
@@ -187,15 +187,15 @@ impl Tag {
             2 => {
                 // In two-byte tag fields, the second byte consists of bit 8 set to 0 and bits 7 to 1 encoding a number greater
                 // than thirty. The second byte is valued from '1F' to '7F; the tag number is from 31 to 127
-                !(self.raw[2] < 0x1F_u8 || self.raw[2] > 0x7F_u8)
+                !(self.raw[1] < 0x1F_u8 || self.raw[1] > 0x7F_u8)
             }
             3 => {
                 // The second byte is valued from '81' to 'FF'
-                if self.raw[2] < 0x81_u8 {
+                if self.raw[1] < 0x81_u8 {
                     false
                 } else {
                     //and the third byte from '00' to '7F';
-                    self.raw[3] & Self::MORE_BYTES_MASK == 0
+                    self.raw[2] & Self::MORE_BYTES_MASK == 0
                 }
             }
             _ => false, //rfu
