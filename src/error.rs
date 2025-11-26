@@ -28,8 +28,8 @@ pub enum TlvError {
     EndOfInput,
 
     /// parsing error
-    #[error("Error input too short, {0} declared, {1} available")]
-    TruncatedInput(usize, usize),
+    #[error("Error input too short in tag {0}, {1} declared")]
+    TruncatedInput(Tag, usize),
 
     /// Inconsistant (tag, value) pair
     #[error("Inconsistant (tag {0:x}, value) pair")]

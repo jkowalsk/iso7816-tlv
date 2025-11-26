@@ -140,7 +140,11 @@ impl Tlv {
         let ret = if tag.is_constructed() {
             let mut val = Value::Constructed(vec![]);
             while val.len_as_bytes() < len {
-                let tlv = Self::read(r)?;
+                let tlv = match Self::read(r) {
+                    Ok(x) => x,
+                    Err(TlvError::EndOfInput) => { return Err(TlvError::TruncatedInput(tag.clone(), len));}
+                    Err(e) => return Err(e),
+                };
                 val.push(tlv)?;
             }
             Self::new(tag.clone(), val)?
@@ -159,6 +163,29 @@ impl Tlv {
 
     /// Parses a byte array into a BER-TLV structure.
     /// This also returns the unprocessed data.
+    ///
+    /// When the input array is too short to contain the complete TLV structure,
+    /// a [`TlvError::TruncatedInput`] error is returned containing:
+    /// - The tag that was being parsed
+    /// - The declared length of the value
+    ///
+    /// This information can be used to determine how many more bytes need to be read
+    /// to complete parsing the TLV structure.
+    ///
+    /// # Example
+    /// ```
+    /// # use iso7816_tlv::ber::Tlv;
+    /// # use iso7816_tlv::TlvError;
+    /// let block1 = vec![0x30, 0x08, 0x80, 0x06, 0x01, 0x02, 0x03];
+    /// let (tlv, _) = Tlv::parse(&block1);
+    /// // First attempt fails because input is too short
+    /// assert!(matches!(&tlv, Err(TlvError::TruncatedInput(_, _))));
+    ///
+    /// // Complete the input with remaining bytes
+    /// let block2 = vec![0x30, 0x08, 0x80, 0x06, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06];
+    /// let (tlv, _) = Tlv::parse(&block2);
+    /// assert!(tlv.is_ok());
+    /// ```
     pub fn parse(input: &[u8]) -> (Result<Self>, &[u8]) {
         let mut r = Reader::new(Input::from(input));
         (
@@ -371,6 +398,25 @@ mod tests {
         assert_eq!(expected, tlv?.to_vec());
         assert_eq!(more_bytes, left);
         Ok(())
+    }
+
+    #[test]
+    fn parse_incremental() {
+        let CODE: u8 = 0x30;
+        let TAG = Tag::try_from(CODE);
+        let block1 = vec![CODE, 0x08, 0x80, 0x06, 0x01, 0x02, 0x03];
+        let (tlv, _) = Tlv::parse(&block1);
+        assert!(matches!(&tlv, Err(TlvError::TruncatedInput(_, _))),
+                "should fail on incomplete input {:?}", &tlv);
+
+        if let Err(TlvError::TruncatedInput(tag, len)) = tlv {
+            assert_eq!(tag, TAG.unwrap());
+            assert_eq!(len, 8);
+        }
+
+        let block2 = vec![CODE, 0x08, 0x80, 0x06, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06];
+        let (tlv, _) = Tlv::parse(&block2);
+        assert!(tlv.is_ok());
     }
 
     #[cfg(feature = "std")]
