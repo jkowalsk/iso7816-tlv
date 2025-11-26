@@ -34,12 +34,12 @@ impl Tlv {
         match value {
             Value::Constructed(_) => {
                 if !tag.is_constructed() {
-                    return Err(TlvError::Inconsistant);
+                    return Err(TlvError::Inconsistant(tag));
                 }
             }
             Value::Primitive(_) => {
                 if tag.is_constructed() {
-                    return Err(TlvError::Inconsistant);
+                    return Err(TlvError::Inconsistant(tag));
                 }
             }
         }
@@ -115,16 +115,18 @@ impl Tlv {
 
     fn read_len(r: &mut Reader) -> Result<usize> {
         let mut ret: usize = 0;
-        let x = r.read_byte()?;
+        let x = r.read_byte()
+            .map_err(|_| TlvError::EndOfInput)?;
         if x & 0x80 == 0 {
             ret = x as usize;
         } else {
             let n_bytes = x as usize & 0x7f;
             if n_bytes > 4 {
-                return Err(TlvError::InvalidLength);
+                return Err(TlvError::InvalidLength(ret));
             }
             for _ in 0..n_bytes {
-                let x = r.read_byte()?;
+                let x = r.read_byte()
+                    .map_err(|_| TlvError::EndOfInput)?;
                 ret = ret << 8 | x as usize;
             }
         }
@@ -134,22 +136,24 @@ impl Tlv {
     fn read(r: &mut Reader) -> Result<Self> {
         let tag = Tag::read(r)?;
         let len = Self::read_len(r)?;
-
+        
         let ret = if tag.is_constructed() {
             let mut val = Value::Constructed(vec![]);
             while val.len_as_bytes() < len {
                 let tlv = Self::read(r)?;
                 val.push(tlv)?;
             }
-            Self::new(tag, val)?
+            Self::new(tag.clone(), val)?
         } else {
-            let content = r.read_bytes(len)?;
-            Self::new(tag, Value::Primitive(content.as_slice_less_safe().to_vec()))?
+            let content = r.read_bytes(len)
+                .map_err(|_| TlvError::EndOfInput)?;
+            Self::new(tag.clone(), Value::Primitive(content.as_slice_less_safe().to_vec()))?
         };
+        
         if ret.value.len_as_bytes() == len {
             Ok(ret)
         } else {
-            Err(TlvError::Inconsistant)
+            Err(TlvError::Inconsistant(tag))
         }
     }
 
@@ -188,7 +192,7 @@ impl Tlv {
         if n.is_empty() {
             r
         } else {
-            Err(TlvError::InvalidInput)
+            Err(TlvError::InvalidInput(0))
         }
     }
 

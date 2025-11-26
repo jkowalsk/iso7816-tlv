@@ -16,10 +16,12 @@ readme = "Readme.md"
 
 
 [dependencies]
+thiserror = "2.0.17"
 untrusted = "0.9"
 
 [dev-dependencies]
 static-alloc = "0.2.1"
-rand_core = "0.6"
-rand_xorshift = "0.3"
-hex-literal="0.3"
+rand_core = "0.9.3"
+rand_xorshift = "0.4.0"
+hex-literal= "1.1.0"
+thiserror = "2.0.17"

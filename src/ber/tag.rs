@@ -1,11 +1,13 @@
 //! Tag definition and utilities for BER-TLV data as defined in [ISO7816-4]
 //!
 
+use alloc::string::ToString;
 use core::convert::TryFrom;
 use core::fmt;
 
 use crate::{Result, TlvError};
 use untrusted::Reader;
+use crate::TlvError::ParseIntError;
 
 /// Class of a BER-TLV Tag field.
 /// > Bits 8 and 7 of the first byte of the tag field indicate a class.
@@ -226,12 +228,14 @@ impl Tag {
     }
 
     pub(crate) fn read(r: &mut Reader) -> Result<Self> {
-        let first = r.read_byte()?;
+        let first = r.read_byte()
+            .map_err(|_| TlvError::EndOfInput)?;
         let mut value = u64::from(first);
         if first & Self::VALUE_MASK == Self::VALUE_MASK {
             loop {
-                value = value.checked_shl(8).ok_or(TlvError::InvalidInput)?;
-                let x = r.read_byte()?;
+                value = value.checked_shl(8).ok_or(TlvError::EndOfInput)?;
+                let x = r.read_byte()
+                    .map_err(|_| TlvError::EndOfInput)?;
                 value |= u64::from(x);
                 if x & 0x80 == 0 {
                     break;
@@ -261,6 +265,14 @@ impl fmt::Debug for Tag {
             "Primitive"
         };
         write!(f, "Tag {:x} ({:?}; {})", as_int, self.class(), constructed)
+    }
+}
+
+impl fmt::LowerHex for Tag {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        let t = [0, self.raw[0], self.raw[1], self.raw[2]];
+        let as_int: u32 = u32::from_be_bytes(t);
+        write!(f, "{:x}", as_int)
     }
 }
 
@@ -298,26 +310,26 @@ impl TryFrom<u64> for Tag {
         let len = bytes.len();
 
         match len {
-            0 => return Err(TlvError::InvalidInput),
+            0 => return Err(TlvError::InvalidInput(v as usize)),
             1 => {
                 if (bytes[0] & Self::VALUE_MASK) == Self::VALUE_MASK {
-                    return Err(TlvError::InvalidInput);
+                    return Err(TlvError::InvalidInput(v as usize));
                 }
             }
             2 => {
                 if (bytes[1] & Self::MORE_BYTES_MASK) == Self::MORE_BYTES_MASK {
-                    return Err(TlvError::InvalidInput);
+                    return Err(TlvError::InvalidInput(v as usize));
                 }
             }
             3 => {
                 if (bytes[1] & Self::MORE_BYTES_MASK) == 0 {
-                    return Err(TlvError::InvalidInput);
+                    return Err(TlvError::InvalidInput(v as usize));
                 }
                 if (bytes[2] & Self::MORE_BYTES_MASK) == Self::MORE_BYTES_MASK {
-                    return Err(TlvError::InvalidInput);
+                    return Err(TlvError::InvalidInput(v as usize));
                 }
             }
-            _ => return Err(TlvError::TagIsRFU),
+            len => return Err(TlvError::TagIsRFU(v as usize)),
         }
 
         Ok(Self { raw, len })
@@ -379,7 +391,8 @@ impl TryFrom<i8> for Tag {
 impl TryFrom<&str> for Tag {
     type Error = TlvError;
     fn try_from(v: &str) -> Result<Self> {
-        let x = u64::from_str_radix(v, 16)?;
+        let x = u64::from_str_radix(v, 16)
+            .map_err(|_| ParseIntError(v.to_string()))?;
         Self::try_from(x)
     }
 }
@@ -401,14 +414,14 @@ mod tests {
         assert!(Tag::try_from(0x7f_ff_22).is_ok());
         assert_eq!(0x7f_ff_22_u64, Tag::try_from(0x7f_ff_22)?.into());
 
-        assert_eq!(Err(TlvError::InvalidInput), Tag::try_from(0));
-        assert_eq!(Err(TlvError::InvalidInput), Tag::try_from(0x7f));
-        assert_eq!(Err(TlvError::InvalidInput), Tag::try_from(0x7f80));
-        assert_eq!(Err(TlvError::InvalidInput), Tag::try_from(0x7f_7f_00));
-        assert_eq!(Err(TlvError::TagIsRFU), Tag::try_from(0x7f_80_80_00));
+        assert_eq!(Err(TlvError::InvalidInput(0)), Tag::try_from(0));
+        assert_eq!(Err(TlvError::InvalidInput(0x7f)), Tag::try_from(0x7f));
+        assert_eq!(Err(TlvError::InvalidInput(0x7f80)), Tag::try_from(0x7f80));
+        assert_eq!(Err(TlvError::InvalidInput(0x7f_7f_00)), Tag::try_from(0x7f_7f_00));
+        assert_eq!(Err(TlvError::TagIsRFU(0x7f_80_80_00)), Tag::try_from(0x7f_80_80_00));
 
         assert!(Tag::try_from("7fff22").is_ok());
-        assert_eq!(Err(TlvError::ParseIntError), Tag::try_from("bad one"));
+        assert!(matches!(Tag::try_from("bad one"), Err(TlvError::ParseIntError(_))));
 
         let t = Tag::try_from("5fff22")?;
         assert_eq!(3, t.len_as_bytes());
@@ -469,7 +482,7 @@ mod tests {
         let bad_vectors: [&[u8]; 2] = [&[0x7f, 0xff], &[0x7f, 0xff, 0xff]];
         for &v in &bad_vectors {
             let mut r = Reader::new(Input::from(v));
-            assert_eq!(Err(TlvError::TruncatedInput), Tag::read(&mut r));
+            assert!(matches!(Tag::read(&mut r), Err(TlvError::EndOfInput)));
         }
         Ok(())
     }
