@@ -53,26 +53,33 @@ pub struct Tag(u8);
 
 impl Tag {
     /// Tries to convert a `u8` into a `Tag`. This is equivalent to the
-    /// [`TryFrom`] impl for `u8`, except that this fn is const and can be used
-    /// in some contexts that `TryFrom` cannot be used in, for example for
-    /// defining constants:
-    ///
-    /// ```
-    /// use iso7816_tlv::simple::Tag;
-    ///
-    /// const SOME_TAG_CONSTANT: Tag = match Tag::try_from_u8(0x42) {
-    ///     Ok(tag) => tag,
-    ///     Err(e) => panic!(),
-    /// };
-    /// ```
+    /// [`TryFrom`] impl for `u8`, except that this fn is const.
     ///
     /// # Errors
     /// This method returns `Err(TlvError::InvalidInput)` if `v` is not a legal
     /// tag (e.g., if v is `0x00` or `0xFF`).
     pub const fn try_from_u8(v: u8) -> Result<Self> {
         match v {
-            0x00 | 0xFF => Err(TlvError::InvalidInput),
+            0x00 | 0xFF => Err(TlvError::InvalidInput(v as usize)),
             _ => Ok(Self(v)),
+        }
+    }
+
+    /// Creates a `Tag` from a `u8`.
+    ///
+    /// # Panics
+    /// This function panics if `v` is not a legal tag (e.g., if v is `0x00` or `0xFF`).
+    ///
+    /// # Example
+    /// ```
+    /// use iso7816_tlv::simple::Tag;
+    ///
+    /// const SOME_TAG_CONSTANT: Tag = Tag::from_u8(0x42);
+    /// ```
+    pub const fn from_u8(v: u8) -> Self {
+        match v {
+            0x00 | 0xFF => panic!("Invalid tag value"),
+            _ => Self(v),
         }
     }
 }
@@ -112,7 +119,8 @@ impl TryFrom<u8> for Tag {
 impl TryFrom<&str> for Tag {
     type Error = TlvError;
     fn try_from(v: &str) -> Result<Self> {
-        let x = u8::from_str_radix(v, 16)?;
+        let x = u8::from_str_radix(v, 16)
+            .map_err(|_| TlvError::InvalidInput(v.len()))?;
         Self::try_from(x)
     }
 }
@@ -125,7 +133,7 @@ impl Tlv {
     /// Fails with `TlvError::InvalidLength` if value is longer than `65_535` bytes.
     pub fn new(tag: Tag, value: Value) -> Result<Self> {
         if value.len() > 65_536 {
-            Err(TlvError::InvalidLength)
+            Err(TlvError::InvalidLength(value.len()))
         } else {
             Ok(Self { tag, value })
         }
@@ -166,10 +174,12 @@ impl Tlv {
 
     fn read_len(r: &mut Reader) -> Result<usize> {
         let mut ret: usize = 0;
-        let x = r.read_byte()?;
+        let x = r.read_byte()
+            .map_err(|_| TlvError::EndOfInput)?;
         if x == 0xFF {
             for _ in 0..2 {
-                let x = r.read_byte()?;
+                let x = r.read_byte()
+                    .map_err(|_| TlvError::EndOfInput)?;
                 ret = ret << 8 | usize::from(x);
             }
         } else {
@@ -179,9 +189,11 @@ impl Tlv {
     }
 
     fn read(r: &mut Reader) -> Result<Self> {
-        let tag = Tag::try_from(r.read_byte()?)?;
+        let tag = Tag::try_from(r.read_byte()
+            .map_err(|_| TlvError::EndOfInput)?)?;
         let len = Self::read_len(r)?;
-        let content = r.read_bytes(len)?;
+        let content = r.read_bytes(len)
+            .map_err(|_| TlvError::EndOfInput)?;
 
         Ok(Self {
             tag,
@@ -245,7 +257,7 @@ impl Tlv {
         if n.is_empty() {
             r
         } else {
-            Err(TlvError::InvalidInput)
+            Err(TlvError::InvalidInput(0))
         }
     }
 }

@@ -39,7 +39,7 @@ impl Value {
                 t.push(tlv);
                 Ok(())
             }
-            Self::Primitive(_) => Err(TlvError::Inconsistant),
+            Self::Primitive(_) => Err(TlvError::Inconsistant(tlv.tag().clone())),
         }
     }
 }
