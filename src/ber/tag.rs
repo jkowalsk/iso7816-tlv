@@ -176,31 +176,21 @@ impl Tag {
     /// #
     #[must_use]
     pub fn iso7816_compliant(&self) -> bool {
-        let first_byte_ok = if self.len == 1 {
-            (self.raw[2] & Self::VALUE_MASK) != Self::VALUE_MASK
-        } else {
-            (self.raw[2] & Self::VALUE_MASK) == Self::VALUE_MASK
-        };
-
-        let other_bytes_ok = match self.len {
-            1 => true,
-            2 => {
-                // In two-byte tag fields, the second byte consists of bit 8 set to 0 and bits 7 to 1 encoding a number greater
-                // than thirty. The second byte is valued from '1F' to '7F; the tag number is from 31 to 127
-                !(self.raw[2] < 0x1F_u8 || self.raw[2] > 0x7F_u8)
+        match *self.to_bytes() {
+            [first] => (first & Self::VALUE_MASK) != Self::VALUE_MASK,
+            // In two-byte tag fields, the second byte consists of bit 8 set to 0 and bits 7 to 1 encoding a number greater
+            // than thirty. The second byte is valued from '1F' to '7F; the tag number is from 31 to 127
+            [first, second] => {
+                (first & Self::VALUE_MASK) == Self::VALUE_MASK && (0x1F..=0x7F).contains(&second)
             }
-            3 => {
-                // The second byte is valued from '81' to 'FF'
-                if self.raw[2] < 0x81_u8 {
-                    false
-                } else {
-                    //and the third byte from '00' to '7F';
-                    self.raw[3] & Self::MORE_BYTES_MASK == 0
-                }
+            // The second byte is valued from '81' to 'FF' and the third byte from '00' to '7F'
+            [first, second, third] => {
+                (first & Self::VALUE_MASK) == Self::VALUE_MASK
+                    && second >= 0x81
+                    && third & Self::MORE_BYTES_MASK == 0
             }
             _ => false, //rfu
-        };
-        first_byte_ok & other_bytes_ok
+        }
     }
 
     /// Get the tag class.
@@ -425,6 +415,24 @@ mod tests {
         for v in testcases {
             let t = Tag::try_from(v)?;
             assert!(!t.iso7816_compliant());
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn iso7816_compliant() -> Result<()> {
+        // one byte, and two and three bytes with valid subsequent bytes
+        let compliant: [u64; 9] = [
+            0x80, 0x5f2d, 0x5f1f, 0x7f22, 0x7f7f, 0x9f1f, 0x5f_81_00, 0x7f_ff_22, 0xbf_81_7f,
+        ];
+        for v in compliant {
+            assert!(Tag::try_from(v)?.iso7816_compliant(), "{v:x}");
+        }
+
+        // second byte '00' to '1E' or '80'
+        let not_compliant: [u64; 4] = [0x5f1e, 0x7f00, 0x5f_80_01, 0x7f_80_7f];
+        for v in not_compliant {
+            assert!(!Tag::try_from(v)?.iso7816_compliant(), "{v:x}");
         }
         Ok(())
     }
