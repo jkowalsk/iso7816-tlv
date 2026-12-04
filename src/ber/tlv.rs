@@ -77,7 +77,7 @@ impl Tlv {
     #[allow(clippy::cast_possible_truncation)]
     fn inner_len_to_vec(&self) -> Vec<u8> {
         let l = self.value.len_as_bytes();
-        if l < 0x7f {
+        if l <= 0x7f {
             vec![l as u8]
         } else {
             let mut ret: Vec<u8> = l
@@ -272,6 +272,31 @@ impl fmt::Display for Tlv {
 mod tests {
     use super::*;
     use core::convert::TryFrom;
+
+    #[test]
+    fn tlv_length_127() -> Result<()> {
+        // 127 is the largest length that fits in the short form.
+        let data = vec![0_u8; 127];
+        let tlv = Tlv::new(Tag::try_from(0x80_u32)?, Value::Primitive(data.clone()))?;
+        let mut expected = vec![0x80_u8, 0x7F];
+        expected.extend_from_slice(&data);
+        assert_eq!(expected, tlv.to_vec());
+        assert_eq!(expected.len(), tlv.len());
+
+        let mut r = Reader::new(Input::from(&expected));
+        assert_eq!(tlv, Tlv::read(&mut r)?);
+
+        // The length of a constructed TLV must match the encoding of its children.
+        let parent = Tlv::new(Tag::try_from(0xA0_u32)?, Value::Constructed(vec![tlv]))?;
+        let mut expected_parent = vec![0xA0_u8, 0x81, 129];
+        expected_parent.append(&mut expected);
+        assert_eq!(expected_parent, parent.to_vec());
+        assert_eq!(expected_parent.len(), parent.len());
+
+        let mut r = Reader::new(Input::from(&expected_parent));
+        assert_eq!(parent, Tlv::read(&mut r)?);
+        Ok(())
+    }
 
     #[test]
     fn tlv_to_from_vec_primitive() -> Result<()> {
